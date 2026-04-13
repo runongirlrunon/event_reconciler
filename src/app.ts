@@ -1,5 +1,4 @@
 import Fastify from 'fastify'
-import eventRoutes from './routes/event.routes'
 import { validatorCompiler, serializerCompiler } from 'fastify-type-provider-zod'
 
 const fastify = Fastify({
@@ -9,7 +8,8 @@ const fastify = Fastify({
 fastify.setValidatorCompiler(validatorCompiler)
 fastify.setSerializerCompiler(serializerCompiler)
 
-fastify.register(eventRoutes, { prefix: '/api/events' })
+// TODO: Register new routes for reconciliation
+// fastify.register(reconciliationRoutes, { prefix: '/api' })
 
 fastify.get('/health', async () => {
   return { status: 'ok' }

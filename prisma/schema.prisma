@@ -9,24 +9,85 @@ datasource db {
   provider = "postgresql"
 }
 
-model Event {
+model ExternalEvent {
   id              String   @id @default(uuid())
   externalId      String   @unique
   source          String
   type            String
   payload         Json
-  status          EventStatus @default(PENDING)
-  reconciledAt    DateTime?
+  createdAt       DateTime @default(now())
+  
+  // Link to normalized transaction
+  transaction     Transaction?
+
+  @@index([externalId])
+  @@index([source])
+}
+
+model Transaction {
+  id              String   @id @default(uuid())
+  externalEventId String   @unique
+  externalEvent   ExternalEvent @relation(fields: [externalEventId], references: [id])
+  
+  amount          Decimal
+  currency        String
+  timestamp       DateTime
+  status          TransactionStatus @default(PENDING)
+  
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  @@index([externalId])
+  discrepancies   Discrepancy[]
+
+  @@index([externalEventId])
+  @@index([status])
+  @@index([timestamp])
+}
+
+enum TransactionStatus {
+  PENDING
+  RECONCILED
+  FLAGGED
+}
+
+model ReconciliationRun {
+  id              String   @id @default(uuid())
+  startedAt       DateTime @default(now())
+  completedAt     DateTime?
+  status          RunStatus @default(RUNNING)
+  
+  discrepancies   Discrepancy[]
+
   @@index([status])
 }
 
-enum EventStatus {
-  PENDING
-  RECONCILED
+enum RunStatus {
+  RUNNING
+  COMPLETED
   FAILED
-  SKIPPED
+}
+
+model Discrepancy {
+  id                  String   @id @default(uuid())
+  runId               String
+  run                 ReconciliationRun @relation(fields: [runId], references: [id])
+  
+  transactionId       String?
+  transaction         Transaction? @relation(fields: [transactionId], references: [id])
+  
+  type                String   // e.g., MISSING_TRANSACTION, AMOUNT_MISMATCH
+  description         String
+  severity            Severity @default(MEDIUM)
+  
+  createdAt           DateTime @default(now())
+
+  @@index([runId])
+  @@index([transactionId])
+}
+
+enum Severity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
 }
