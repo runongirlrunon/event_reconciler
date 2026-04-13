@@ -1,0 +1,32 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Event {
+  id              String   @id @default(uuid())
+  externalId      String   @unique
+  source          String
+  type            String
+  payload         Json
+  status          EventStatus @default(PENDING)
+  reconciledAt    DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([externalId])
+  @@index([status])
+}
+
+enum EventStatus {
+  PENDING
+  RECONCILED
+  FAILED
+  SKIPPED
+}
