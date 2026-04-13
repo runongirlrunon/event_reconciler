@@ -32,6 +32,7 @@ model Transaction {
   amount          Decimal
   currency        String
   timestamp       DateTime
+  reference       String?
   status          TransactionStatus @default(PENDING)
   
   createdAt       DateTime @default(now())

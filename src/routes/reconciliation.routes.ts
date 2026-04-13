@@ -1,5 +1,5 @@
 import { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
-import { IngestEventSchema } from '../schemas/reconciliation.schema'
+import { IngestEventSchema, ReconcileParamsSchema } from '../schemas/reconciliation.schema'
 import { reconciliationService } from '../services/reconciliation.service'
 
 export const reconciliationRoutes: FastifyPluginAsyncZod = async (fastify) => {
@@ -24,6 +24,24 @@ export const reconciliationRoutes: FastifyPluginAsyncZod = async (fastify) => {
       return reply.status(201).send({
         status: 'success',
         message: 'Event ingested successfully',
+        data: result,
+      })
+    }
+  )
+
+  fastify.post(
+    '/reconcile',
+    {
+      schema: {
+        body: ReconcileParamsSchema,
+      },
+    },
+    async (request, reply) => {
+      const result = await reconciliationService.runReconciliation(request.body.reference)
+      
+      return reply.status(200).send({
+        status: 'success',
+        message: 'Reconciliation run completed',
         data: result,
       })
     }

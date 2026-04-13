@@ -48,6 +48,7 @@ export class ReconciliationService {
           amount: normalized.amount,
           currency: normalized.currency,
           timestamp: normalized.timestamp,
+          reference: normalized.reference,
         }
       })
 
@@ -65,6 +66,7 @@ export class ReconciliationService {
           amount: data.amount,
           currency: data.currency,
           timestamp: new Date(data.created * 1000), // Stripe unix timestamp is in seconds
+          reference: data.reference,
         }
       }
       case 'PAYPAL': {
@@ -73,6 +75,7 @@ export class ReconciliationService {
           amount: parseFloat(data.total_amount),
           currency: data.currency_code,
           timestamp: new Date(data.transaction_time),
+          reference: data.reference,
         }
       }
       default:
@@ -81,6 +84,7 @@ export class ReconciliationService {
           amount: payload.amount ?? 0,
           currency: payload.currency ?? 'USD',
           timestamp: payload.timestamp ? new Date(payload.timestamp) : new Date(),
+          reference: payload.reference,
         }
     }
   }
@@ -106,6 +110,7 @@ export class ReconciliationService {
         amount: data.amount,
         currency: data.currency,
         timestamp: new Date(data.timestamp),
+        reference: data.reference,
       },
     })
   }
@@ -161,6 +166,106 @@ export class ReconciliationService {
         status: 'RECONCILED',
       },
     })
+  }
+
+  /**
+   * Main reconciliation job logic.
+   * Compares transactions with the same reference across providers.
+   */
+  async runReconciliation(reference: string) {
+    const run = await this.startReconciliationRun()
+
+    try {
+      // Fetch all transactions with this reference
+      const transactions = await prisma.transaction.findMany({
+        where: { reference },
+        include: { externalEvent: true }
+      })
+
+      if (transactions.length === 0) {
+        await this.recordDiscrepancy({
+          runId: run.id,
+          type: 'MISSING_TRANSACTION',
+          description: `No transactions found for reference: ${reference}`,
+          severity: 'HIGH'
+        })
+        return await this.completeReconciliationRun(run.id, 'COMPLETED')
+      }
+
+      // Logic: In a simple two-way reconciliation (e.g., INTERNAL vs STRIPE/PAYPAL), 
+      // we expect exactly one record from each source for a given reference.
+      const sources = new Set(transactions.map(t => t.externalEvent.source))
+      
+      // 1. Check for duplicates (multiple records from same source)
+      for (const source of sources) {
+        const sourceTransactions = transactions.filter(t => t.externalEvent.source === source)
+        if (sourceTransactions.length > 1) {
+          for (const t of sourceTransactions) {
+            await this.recordDiscrepancy({
+              runId: run.id,
+              transactionId: t.id,
+              type: 'DUPLICATE_TRANSACTION',
+              description: `Multiple transactions found for source ${source} and reference ${reference}`,
+              severity: 'MEDIUM'
+            })
+            await prisma.transaction.update({
+              where: { id: t.id },
+              data: { status: 'FLAGGED' }
+            })
+          }
+        }
+      }
+
+      // 2. Check for missing providers (if we expect e.g. INTERNAL and one external)
+      if (sources.size < 2) {
+        await this.recordDiscrepancy({
+          runId: run.id,
+          type: 'MISSING_PROVIDER_RECORD',
+          description: `Only records from ${Array.from(sources).join(', ')} found for reference ${reference}`,
+          severity: 'MEDIUM'
+        })
+      }
+
+      // 3. Amount Mismatch (compare all pairs if they exist)
+      // For this simplified logic, we'll just check if all amounts match.
+      const firstAmount = transactions[0].amount.toNumber()
+      const firstCurrency = transactions[0].currency
+      
+      let mismatchFound = false
+      for (const t of transactions) {
+        if (t.amount.toNumber() !== firstAmount || t.currency !== firstCurrency) {
+          mismatchFound = true
+          break
+        }
+      }
+
+      if (mismatchFound) {
+        await this.recordDiscrepancy({
+          runId: run.id,
+          type: 'AMOUNT_MISMATCH',
+          description: `Amount or currency mismatch for reference ${reference}`,
+          severity: 'HIGH'
+        })
+        for (const t of transactions) {
+          await prisma.transaction.update({
+            where: { id: t.id },
+            data: { status: 'FLAGGED' }
+          })
+        }
+      } else if (sources.size >= 2) {
+        // If everything matches and we have at least 2 sources, mark as reconciled
+        for (const t of transactions) {
+          if (t.status === 'PENDING') {
+            await this.markTransactionReconciled(t.id)
+          }
+        }
+      }
+
+      return await this.completeReconciliationRun(run.id, 'COMPLETED')
+    } catch (error) {
+      console.error('Reconciliation run failed:', error)
+      return await this.completeReconciliationRun(run.id, 'FAILED')
+    }
   }
 }
 

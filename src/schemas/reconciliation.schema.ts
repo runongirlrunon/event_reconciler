@@ -18,12 +18,14 @@ export const StripePayloadSchema = z.object({
   amount: z.number(),
   currency: z.string(),
   created: z.number(),
+  reference: z.string().optional(),
 })
 
 export const PayPalPayloadSchema = z.object({
   total_amount: z.string(),
   currency_code: z.string(),
   transaction_time: z.string(),
+  reference: z.string().optional(),
 })
 
 export const IngestEventSchema = z.object({
@@ -35,11 +37,18 @@ export const IngestEventSchema = z.object({
 
 export type IngestEventInput = z.infer<typeof IngestEventSchema>
 
+export const ReconcileParamsSchema = z.object({
+  reference: z.string().describe('Common reference to match transactions (e.g., internal order ID)'),
+})
+
+export type ReconcileParamsInput = z.infer<typeof ReconcileParamsSchema>
+
 export const CreateTransactionSchema = z.object({
   externalEventId: z.string().uuid(),
   amount: z.number(),
   currency: z.string().length(3),
   timestamp: z.string().datetime(),
+  reference: z.string().optional(),
 })
 
 export type CreateTransactionInput = z.infer<typeof CreateTransactionSchema>
