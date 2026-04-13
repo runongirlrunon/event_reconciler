@@ -1,5 +1,11 @@
 import Fastify from 'fastify'
-import { validatorCompiler, serializerCompiler } from 'fastify-type-provider-zod'
+import { 
+  validatorCompiler, 
+  serializerCompiler, 
+  ZodTypeProvider, 
+  jsonSchemaTransform 
+} from 'fastify-type-provider-zod'
+import { reconciliationRoutes } from './routes/reconciliation.routes'
 
 const fastify = Fastify({
   logger: true,
@@ -8,18 +14,19 @@ const fastify = Fastify({
 fastify.setValidatorCompiler(validatorCompiler)
 fastify.setSerializerCompiler(serializerCompiler)
 
-// TODO: Register new routes for reconciliation
-// fastify.register(reconciliationRoutes, { prefix: '/api' })
+const app = fastify.withTypeProvider<ZodTypeProvider>()
 
-fastify.get('/health', async () => {
+app.register(reconciliationRoutes, { prefix: '/api' })
+
+app.get('/health', async () => {
   return { status: 'ok' }
 })
 
 const start = async () => {
   try {
-    await fastify.listen({ port: 3000, host: '0.0.0.0' })
+    await app.listen({ port: 3000, host: '0.0.0.0' })
   } catch (err) {
-    fastify.log.error(err)
+    app.log.error(err)
     process.exit(1)
   }
 }
@@ -28,4 +35,4 @@ if (require.main === module) {
   start()
 }
 
-export default fastify
+export default app

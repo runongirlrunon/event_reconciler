@@ -2,10 +2,89 @@ import prisma from '../lib/prisma'
 import { 
   CreateExternalEventInput, 
   CreateTransactionInput, 
-  CreateDiscrepancyInput 
+  CreateDiscrepancyInput,
+  IngestEventInput,
+  StripePayloadSchema,
+  PayPalPayloadSchema
 } from '../schemas/reconciliation.schema'
 
 export class ReconciliationService {
+  /**
+   * Idempotent ingestion of source events.
+   * Persists raw payload and creates a normalized transaction record.
+   */
+  async ingestEvent(data: IngestEventInput) {
+    // Check for existing event to ensure idempotency
+    const existingEvent = await prisma.externalEvent.findUnique({
+      where: { externalId: data.externalId },
+      include: { transaction: true }
+    })
+
+    if (existingEvent) {
+      return { 
+        event: existingEvent, 
+        transaction: existingEvent.transaction, 
+        isDuplicate: true 
+      }
+    }
+
+    // Normalize payload based on source
+    const normalized = this.normalize(data.source, data.payload)
+
+    // Atomic transaction for external event and its normalized transaction
+    const result = await prisma.$transaction(async (tx) => {
+      const event = await tx.externalEvent.create({
+        data: {
+          externalId: data.externalId,
+          source: data.source,
+          type: data.type,
+          payload: data.payload,
+        }
+      })
+
+      const transaction = await tx.transaction.create({
+        data: {
+          externalEventId: event.id,
+          amount: normalized.amount,
+          currency: normalized.currency,
+          timestamp: normalized.timestamp,
+        }
+      })
+
+      return { event, transaction }
+    })
+
+    return { ...result, isDuplicate: false }
+  }
+
+  private normalize(source: string, payload: any) {
+    switch (source) {
+      case 'STRIPE': {
+        const data = StripePayloadSchema.parse(payload)
+        return {
+          amount: data.amount,
+          currency: data.currency,
+          timestamp: new Date(data.created * 1000), // Stripe unix timestamp is in seconds
+        }
+      }
+      case 'PAYPAL': {
+        const data = PayPalPayloadSchema.parse(payload)
+        return {
+          amount: parseFloat(data.total_amount),
+          currency: data.currency_code,
+          timestamp: new Date(data.transaction_time),
+        }
+      }
+      default:
+        // Assume internal schema matches normalized if unknown source but valid through IngestEventSchema
+        return {
+          amount: payload.amount ?? 0,
+          currency: payload.currency ?? 'USD',
+          timestamp: payload.timestamp ? new Date(payload.timestamp) : new Date(),
+        }
+    }
+  }
+
   /**
    * Records a raw external event. 
    * Traceability: This is the immutable source of truth for incoming data.
